@@ -2486,7 +2486,11 @@ asyncTest( "Sanitized HTML doesn't get unsanitized (gh-4642)", function() {
 			"<noscript/><img src=url404 onerror=xss(#)>",
 			"<template><style></template><img src=url404 onerror=xss(#)>",
 			"<textarea><textarea/><img src=url404 onerror=xss(#)>",
-			"<noembed><noembed/><img src=url404 onerror=xss(#)>"
+			"<noembed><noembed/><img src=url404 onerror=xss(#)>",
+
+			// <option>/<optgroup> must not be parsed inside a hidden <select> (gh-4647)
+			"<option><style></option></select><img src=url404 onerror=xss(#)></style>",
+			"<optgroup><style></optgroup></select><img src=url404 onerror=xss(#)></style>"
 		],
 
 		// A plainly injected handler, which must run
@@ -2572,4 +2576,65 @@ asyncTest( "Sanitized HTML doesn't get unsanitized (gh-4642)", function() {
 	}
 
 	waitForControls();
+});
+
+test( "<option> & <optgroup> HTML is parsed like a sanitizer sees it (gh-4647)", function() {
+
+	// HTML sanitizers inspect markup inside a generic container. Parsing <option> or
+	// <optgroup> strings inside a hidden <select> wrapper lets a "</select>" in the
+	// string escape that wrapper, so jQuery would build different nodes than were checked.
+	var i, j, html, expected, keepsOption,
+		probe = document.createElement("div"),
+		htmlStrings = [
+			"<option>a</option></select><b>b</b>",
+			"<optgroup label='a'><option>a</option></optgroup></select><b>b</b>"
+		],
+		methods = [
+			[ "html", function( html ) {
+				return jQuery("<div></div>").html( html )[ 0 ].childNodes;
+			} ],
+			[ "append", function( html ) {
+				return jQuery("<div></div>").append( html )[ 0 ].childNodes;
+			} ],
+			[ "jQuery", function( html ) {
+				return jQuery( html );
+			} ],
+			[ "jQuery.parseHTML", function( html ) {
+				return jQuery.parseHTML( html, document );
+			} ]
+		];
+
+	function nodeNames( nodes ) {
+		var k,
+			names = [];
+
+		for ( k = 0; k < nodes.length; k++ ) {
+			names.push( nodes[ k ].nodeName.toLowerCase() );
+		}
+
+		return names.join(",");
+	}
+
+	expect( htmlStrings.length * methods.length );
+
+	// Support: IE<=9
+	// IE<=9 replaces <option> tags with their contents when inserted outside of
+	// the select element, so it keeps needing the wrapper.
+	probe.innerHTML = "<option></option>";
+	keepsOption = !!probe.lastChild;
+
+	for ( i = 0; i < htmlStrings.length; i++ ) {
+		html = htmlStrings[ i ];
+		probe.innerHTML = html;
+		expected = nodeNames( probe.childNodes );
+
+		for ( j = 0; j < methods.length; j++ ) {
+			if ( keepsOption ) {
+				equal( nodeNames( methods[ j ][ 1 ]( html ) ), expected,
+					methods[ j ][ 0 ] + "( " + html + " ) matches a plain container" );
+			} else {
+				ok( true, "IE<=9 needs the <select> wrapper: " + methods[ j ][ 0 ] + "( " + html + " )" );
+			}
+		}
+	}
 });
